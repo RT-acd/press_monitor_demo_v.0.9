@@ -37,6 +37,42 @@ function fmtDuration(sec) {
   return h + '時間' + pad2(m) + '分';
 }
 
+/**
+ * 勤務区分の休憩リストを取り出す（v0.9）。
+ * 休憩は勤務区分ごとに複数ある（例：10:00-10:10／12:00-12:40／14:50-15:00）。
+ * 旧形式（breakStart / breakEnd が1本だけ）のデータもそのまま扱えるようにしている。
+ */
+function shiftBreakList(t) {
+  if (!t) return [];
+  if (Array.isArray(t.breaks) && t.breaks.length) return t.breaks;
+  if (t.breakStart && t.breakEnd) return [{ start: t.breakStart, end: t.breakEnd }];
+  return [];
+}
+function shiftOvertimeBreakList(t) {
+  return (t && Array.isArray(t.overtimeBreaks)) ? t.overtimeBreaks : [];
+}
+/** 「10:00-10:10」形式の文字列から {start,end} の配列を作る（マスタの文字列を読むとき用） */
+function parseBreakListText(v) {
+  const text = String(v == null ? '' : v).trim();
+  if (!text) return [];
+  return text.split(/[,、\n]/).map(part => {
+    const m = String(part).replace(/：/g, ':').replace(/[〜～]/g, '-').match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    return m ? { start: pad2(m[1]) + ':' + m[2], end: pad2(m[3]) + ':' + m[4] } : null;
+  }).filter(x => x);
+}
+/** 休憩の合計（分） */
+function breakListMinutes(list) {
+  return (list || []).reduce((sum, b) => {
+    const bs = hmToMin(b.start), be = hmToMin(b.end);
+    if (bs == null || be == null) return sum;
+    return sum + (be > bs ? be - bs : be + 1440 - bs);
+  }, 0);
+}
+/** 休憩リストの表示用テキスト（例：10:00-10:10／12:00-12:40） */
+function breakListText(list) {
+  return (list || []).map(b => b.start + '-' + b.end).join('／');
+}
+
 /* ---------- 勤務区分 ---------- */
 function getShiftTypes() {
   return (Array.isArray(masters.shiftTypes) && masters.shiftTypes.length > 0) ? masters.shiftTypes : DEFAULT_MASTERS.shiftTypes;
@@ -61,8 +97,18 @@ function suggestShiftName(now) {
 /* 就業の定時（スナップショット）から、実際の日時に直した定時始業／終業／休憩を求める。
    定時始業は「始業時刻に一番近い日」に置く（夜勤で0:00をまたいでも、早出・遅れが正しく出る） */
 function plannedDates(sess) {
-  const start = new Date(sess.start);
-  const sm = hmToMin(sess.plannedStart), em = hmToMin(sess.plannedEnd);
+  return plannedDatesOf(new Date(sess.start), sess);
+}
+
+/**
+ * 勤務区分（start/end/breaks を持つもの）を、実際の日時の区間に直す。
+ * baseDate は「その勤務のだいたいの基準日時」。定時始業はこれに一番近い日に置く。
+ */
+function plannedDatesOf(baseDate, shiftLike) {
+  const sess = shiftLike;
+  const start = baseDate;
+  const sm = hmToMin(sess.plannedStart != null ? sess.plannedStart : sess.start);
+  const em = hmToMin(sess.plannedEnd != null ? sess.plannedEnd : sess.end);
   if (sm == null || em == null) return null;
   let ps = null;
   [-1, 0, 1].forEach(off => {
@@ -70,14 +116,90 @@ function plannedDates(sess) {
     if (!ps || Math.abs(c - start) < Math.abs(ps - start)) ps = c;
   });
   const pe = new Date(ps.getTime() + ((em > sm ? em - sm : em + 1440 - sm) * 60000));
-  let bs = null, be = null;
-  const bsm = hmToMin(sess.breakStart), bem = hmToMin(sess.breakEnd);
-  if (bsm != null && bem != null && bsm !== bem) {
-    const bOff = bsm >= sm ? 0 : 1; // 開始より前の時刻は翌日側
-    bs = atMinutes(ps, bOff, bsm);
-    be = new Date(bs.getTime() + ((bem > bsm ? bem - bsm : bem + 1440 - bsm) * 60000));
+  // 休憩（複数可）を実際の日時に直す。定時始業より前の時刻は翌日側として扱う
+  const toWindows = (list) => (list || []).map(b => {
+    const bsm2 = hmToMin(b.start), bem2 = hmToMin(b.end);
+    if (bsm2 == null || bem2 == null || bsm2 === bem2) return null;
+    const bOff = bsm2 >= sm ? 0 : 1;
+    const s2 = atMinutes(ps, bOff, bsm2);
+    const e2 = new Date(s2.getTime() + ((bem2 > bsm2 ? bem2 - bsm2 : bem2 + 1440 - bsm2) * 60000));
+    return { bs: s2, be: e2 };
+  }).filter(x => x);
+
+  const breaks = toWindows(shiftBreakList(sess));
+  const overtimeBreaks = toWindows(shiftOvertimeBreakList(sess));
+  // 従来コード互換（最初の休憩）
+  const first = breaks[0] || null;
+  return { ps, pe, bs: first ? first.bs : null, be: first ? first.be : null, breaks, overtimeBreaks };
+}
+
+/**
+ * この就業（ライン）で動いている勤務区分の一覧。
+ * 早番＝就業に記録した勤務区分、遅番＝あとから設定した勤務区分（lateShift）。
+ */
+function sessionShiftList(sess) {
+  if (!sess) return [];
+  const list = [{
+    slot: '早番',
+    plannedStart: sess.plannedStart, plannedEnd: sess.plannedEnd,
+    breaks: sess.breaks, overtimeBreaks: sess.overtimeBreaks,
+    name: sess.shiftType,
+  }];
+  if (sess.lateShift && sess.lateShift.start && sess.lateShift.end) {
+    list.push({
+      slot: '遅番',
+      plannedStart: sess.lateShift.start, plannedEnd: sess.lateShift.end,
+      breaks: sess.lateShift.breaks, overtimeBreaks: sess.lateShift.overtimeBreaks,
+      name: sess.lateShift.name,
+    });
   }
-  return { ps, pe, bs, be };
+  return list;
+}
+
+/**
+ * ラインとしての休憩時間帯を求める（v0.9）。
+ * 1人が休憩していても、同じラインで別の直の作業員が動いていればラインは稼働している。
+ * そのため「その時刻に勤務中の直が、全員休憩している」区間だけをラインの休憩として返す。
+ *
+ * 例：早番9:00入り（10:00-10:20休憩）＋遅番10:00入り → 10:00-10:20は遅番が稼働中なので休憩にしない。
+ */
+function lineBreakWindows(sess, endBound) {
+  const shifts = sessionShiftList(sess);
+  if (!shifts.length) return [];
+  const base = new Date(sess.start);
+  const limit = endBound || new Date();
+
+  const info = shifts.map(sh => {
+    const pd = plannedDatesOf(base, sh);
+    if (!pd) return null;
+    const present = { from: pd.ps, to: new Date(Math.max(pd.pe.getTime(), limit.getTime())) };
+    const breaks = (pd.breaks || []).concat(pd.overtimeBreaks || []);
+    return { present, breaks };
+  }).filter(x => x);
+  if (!info.length) return [];
+
+  // 区間の切れ目（勤務の開始・終了、休憩の開始・終了）を集めて、間の状態を調べる
+  const points = [];
+  info.forEach(s => {
+    points.push(s.present.from.getTime(), s.present.to.getTime());
+    s.breaks.forEach(b => points.push(b.bs.getTime(), b.be.getTime()));
+  });
+  const sorted = [...new Set(points)].sort((a, b) => a - b);
+
+  const out = [];
+  for (let i = 0; i < sorted.length - 1; i++) {
+    const a = sorted[i], b = sorted[i + 1];
+    if (b <= a) continue;
+    const mid = (a + b) / 2;
+    const working = info.filter(s => mid >= s.present.from.getTime() && mid < s.present.to.getTime());
+    if (!working.length) continue; // 誰も勤務していない時間帯はラインの休憩とはしない
+    const allOnBreak = working.every(s => s.breaks.some(br => mid >= br.bs.getTime() && mid < br.be.getTime()));
+    if (!allOnBreak) continue;
+    const last = out[out.length - 1];
+    if (last && last.be.getTime() === a) last.be = new Date(b); // 連続していればつなげる
+    else out.push({ bs: new Date(a), be: new Date(b) });
+  }
+  return out;
 }
 
 function computeSessionMetrics(sess, endDate) {
@@ -86,11 +208,13 @@ function computeSessionMetrics(sess, endDate) {
   const rawSec = Math.max(0, (endDate - start) / 1000);
   let breakOverlapSec = 0, plannedSec = 0, overtimeSec = 0, earlySec = 0, breakMin = 0;
   if (pd) {
-    if (pd.bs && pd.be) {
-      breakMin = Math.round((pd.be - pd.bs) / 60000);
-      const ov = Math.min(endDate, pd.be) - Math.max(start, pd.bs);
-      breakOverlapSec = Math.max(0, ov / 1000);
-    }
+    // 所定時間の計算に使う規定休憩（この勤務区分の規定休憩の合計）
+    (pd.breaks || []).forEach(w => { breakMin += Math.round((w.be - w.bs) / 60000); });
+    // 実際に差し引く休憩は「ラインとしての休憩」。
+    // 他の直が動いていた時間帯は、誰かが休憩していてもラインは稼働しているため差し引かない。
+    lineBreakWindows(sess, endDate).forEach(w => {
+      breakOverlapSec += Math.max(0, (Math.min(endDate, w.be) - Math.max(start, w.bs)) / 1000);
+    });
     plannedSec = Math.max(0, (pd.pe - pd.ps) / 1000 - breakMin * 60);
     overtimeSec = Math.max(0, (endDate - pd.pe) / 1000);
     earlySec = Math.max(0, (pd.ps - start) / 1000);
@@ -141,7 +265,11 @@ function renderSessionUI() {
   if (workSession) {
     const st = new Date(workSession.start);
     const sameDay = fmtDateSlash(st) === fmtDateSlash(new Date());
-    labelText.innerText = '就業中 ' + (sameDay ? '' : (st.getMonth() + 1) + '/' + st.getDate() + ' ') + fmtHm(st) + '〜';
+    // v0.9：どの勤務区分（シフト）で就業中かを常に見えるようにする
+    // 「その他 09:00〜18:00」のような長い名前は「その他」だけにしてヘッダーを詰まらせない
+    const shiftLabel = workSession.shiftCustom ? 'その他' : (workSession.shiftType || '勤務区分未設定');
+    labelText.innerText = shiftLabel + ' '
+      + (sameDay ? '' : (st.getMonth() + 1) + '/' + st.getDate() + ' ') + fmtHm(st) + '〜';
     label.classList.remove('hidden'); label.classList.add('flex');
     label.title = '始業時刻・勤務区分を修正（' + workSession.shiftType + '）';
     btn.className = 'session-btn-end px-2.5 py-1 rounded-lg text-[11px] font-black bg-rose-600 hover:bg-rose-500 text-white border border-rose-400/60 active:scale-95 transition-all whitespace-nowrap';
@@ -151,7 +279,22 @@ function renderSessionUI() {
     btn.className = 'session-btn-start px-2.5 py-1 rounded-lg text-[11px] font-black bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/60 active:scale-95 transition-all whitespace-nowrap';
     btn.innerHTML = '<i class="fa-solid fa-sun mr-1"></i>始業';
   }
+  renderLateShiftChip();
   updateEquipmentLock();
+  if (typeof updateNextBreakLabel === 'function') updateNextBreakLabel();
+}
+
+/** ヘッダーの「遅番」チップ（同じラインで2直が動く場合に設定する） */
+function renderLateShiftChip() {
+  const chip = document.getElementById('late-shift-chip');
+  const text = document.getElementById('late-shift-text');
+  if (!chip || !text) return;
+  if (!workSession) { chip.classList.add('hidden'); chip.classList.remove('flex'); return; }
+  const ls = workSession.lateShift;
+  text.innerText = ls ? ('2直 ' + ls.name) : '2直';
+  chip.classList.toggle('text-sky-300', !!ls);
+  chip.classList.toggle('text-slate-500', !ls);
+  chip.classList.remove('hidden'); chip.classList.add('flex');
 }
 
 function onSessionButton() {
@@ -161,18 +304,45 @@ function onSessionButton() {
 }
 
 /* ---------- 始業／始業修正モーダル ---------- */
+const CUSTOM_SHIFT_KEY = '__custom__';
+
+/**
+ * 勤務区分の一覧（縦1列）。入り・出の時刻だけを並べる。
+ * 休憩時間はここでは出さない（区分ごとに違うため、選んだあとヘッダーの「次の休憩」で確認する）。
+ * 最後に「その他（手入力）」を置き、一覧に無い勤務時間と休憩を直接入力できるようにしている。
+ */
 function renderSessionShiftButtons() {
   const wrap = document.getElementById('session-shift-list');
-  wrap.innerHTML = getShiftTypes().map(t => {
-    const on = t.name === sessionModalShift;
-    const brk = t.breakStart && t.breakEnd ? `／休憩 ${t.breakStart}-${t.breakEnd}` : '';
-    return `<button type="button" data-shift="${escapeHtml(t.name)}" onclick="selectSessionShift(this.dataset.shift)"
-      class="${on ? 'border-emerald-400 bg-emerald-500/15 text-emerald-300' : 'border-line bg-panel2 text-slate-300'} border-2 rounded-xl py-2 px-2 text-left active:scale-95 transition-all">
-      <span class="block text-sm font-black">${escapeHtml(t.name)}</span>
-      <span class="block text-[10px] text-slate-400 font-mono">${escapeHtml(t.start)}〜${escapeHtml(t.end)}${escapeHtml(brk)}</span></button>`;
-  }).join('');
+  const row = (key, label, time, on) => `
+    <button type="button" data-shift="${escapeHtml(key)}" onclick="selectSessionShift(this.dataset.shift)"
+      class="${on ? 'border-emerald-400 bg-emerald-500/15' : 'border-line bg-panel2'} border-2 rounded-xl py-2 px-3 flex items-center justify-between gap-3 active:scale-[0.99] transition-all w-full">
+      <span class="text-sm font-black ${on ? 'text-emerald-300' : 'text-slate-200'}">${escapeHtml(label)}</span>
+      <span class="text-sm font-mono font-bold ${on ? 'text-emerald-300' : 'text-slate-400'}">${escapeHtml(time)}</span>
+    </button>`;
+
+  wrap.innerHTML = getShiftTypes()
+    .map(t => row(t.name, t.name, `${t.start} 〜 ${t.end}`, t.name === sessionModalShift))
+    .join('') + row(CUSTOM_SHIFT_KEY, 'その他（手入力）', '時間を入力', sessionModalShift === CUSTOM_SHIFT_KEY);
+
+  const box = document.getElementById('session-custom-box');
+  if (box) box.classList.toggle('hidden', sessionModalShift !== CUSTOM_SHIFT_KEY);
 }
 function selectSessionShift(name) { sessionModalShift = name; renderSessionShiftButtons(); }
+
+/** 「その他（手入力）」の入力内容から勤務区分オブジェクトを作る */
+function buildCustomShift() {
+  const st = normalizeHmText(document.getElementById('session-custom-start').value);
+  const en = normalizeHmText(document.getElementById('session-custom-end').value);
+  if (!st || !en) return null;
+  const breaks = parseBreakListText(document.getElementById('session-custom-breaks').value);
+  return { name: 'その他 ' + st + '〜' + en, start: st, end: en,
+    breakStart: breaks[0] ? breaks[0].start : '', breakEnd: breaks[0] ? breaks[0].end : '',
+    breaks: breaks, overtimeBreaks: [] };
+}
+function normalizeHmText(v) {
+  const m = String(v || '').trim().replace(/：/g, ':').match(/^(\d{1,2}):?(\d{2})$/);
+  return m ? pad2(m[1]) + ':' + m[2] : '';
+}
 
 function openSessionModal(mode, focusTime) {
   sessionModalMode = mode;
@@ -181,8 +351,15 @@ function openSessionModal(mode, focusTime) {
   const isEdit = mode === 'edit' && workSession;
   document.getElementById('session-modal-title').innerText = isEdit ? '始業の修正' : '始業を記録';
   document.getElementById('session-ok-btn').innerText = isEdit ? '修正する' : '始業する';
+  document.getElementById('session-shift-help').innerText = '勤務区分（現在時刻から自動で選択しています。違う場合は選び直してください）';
+  document.getElementById('session-time-label').classList.remove('hidden');
+  document.getElementById('session-time-input').classList.remove('hidden');
   document.getElementById('session-time-input').value = toLocalInput(isEdit ? new Date(workSession.start) : now);
-  sessionModalShift = isEdit ? workSession.shiftType : suggestShiftName(now);
+  const isCustom = isEdit && workSession.shiftCustom;
+  sessionModalShift = isCustom ? CUSTOM_SHIFT_KEY : (isEdit ? workSession.shiftType : suggestShiftName(now));
+  document.getElementById('session-custom-start').value = isCustom ? workSession.plannedStart : '';
+  document.getElementById('session-custom-end').value = isCustom ? workSession.plannedEnd : '';
+  document.getElementById('session-custom-breaks').value = isCustom ? breakListText(workSession.breaks || []).replace(/／/g, ',') : '';
   document.getElementById('session-error').innerText = '';
   const cancelBtn = document.getElementById('session-cancel-record-btn');
   cancelBtn.classList.toggle('hidden', !isEdit);
@@ -192,6 +369,59 @@ function openSessionModal(mode, focusTime) {
   if (focusTime) { try { document.getElementById('session-time-input').focus(); } catch (e) {} }
 }
 function openSessionEditModal() { if (workSession) openSessionModal('edit'); }
+
+/** 遅番の勤務区分を設定する（同じラインで2直が動く場合に使う） */
+function openLateShiftModal() {
+  if (!workSession) { showToast('先に始業を記録してください', true); return; }
+  sessionModalMode = 'late';
+  cancelArmed = false;
+  const cur = workSession.lateShift;
+  sessionModalShift = cur ? (cur.custom ? CUSTOM_SHIFT_KEY : cur.name) : suggestShiftName(new Date());
+  document.getElementById('session-modal-title').innerText = '遅番の勤務区分';
+  document.getElementById('session-shift-help').innerText = '遅番の勤務区分を選ぶと、その休憩も計算に入ります（両方の直が休憩している時間だけ、ラインの休憩になります）';
+  document.getElementById('session-ok-btn').innerText = '設定する';
+  document.getElementById('session-custom-start').value = cur && cur.custom ? cur.start : '';
+  document.getElementById('session-custom-end').value = cur && cur.custom ? cur.end : '';
+  document.getElementById('session-custom-breaks').value = cur && cur.custom ? breakListText(cur.breaks || []).replace(/／/g, ',') : '';
+  document.getElementById('session-error').innerText = '';
+  document.getElementById('session-time-label').classList.add('hidden');
+  document.getElementById('session-time-input').classList.add('hidden');
+  const cancelBtn = document.getElementById('session-cancel-record-btn');
+  cancelBtn.classList.toggle('hidden', !cur);
+  cancelBtn.innerHTML = '<i class="fa-solid fa-xmark mr-1"></i>遅番の設定を外す';
+  renderSessionShiftButtons();
+  showModal('session-modal');
+}
+
+function confirmLateShift() {
+  let t;
+  if (sessionModalShift === CUSTOM_SHIFT_KEY) {
+    t = buildCustomShift();
+    if (!t) { sessionError('「その他」の始業・終業の時刻を入力してください（例 17:00）'); return; }
+    t.custom = true;
+  } else {
+    t = findShiftType(sessionModalShift);
+  }
+  if (!t) { sessionError('勤務区分を選んでください'); return; }
+  workSession.lateShift = {
+    name: t.name, start: t.start, end: t.end, custom: !!t.custom,
+    breaks: shiftBreakList(t).map(b => ({ start: b.start, end: b.end })),
+    overtimeBreaks: shiftOvertimeBreakList(t).map(b => ({ start: b.start, end: b.end })),
+  };
+  persistWorkSession();
+  renderSessionUI();
+  hideModal('session-modal');
+  showToast('遅番の勤務区分を設定しました（' + t.name + '）');
+}
+
+function clearLateShift() {
+  if (!workSession) return;
+  workSession.lateShift = null;
+  persistWorkSession();
+  renderSessionUI();
+  hideModal('session-modal');
+  showToast('遅番の設定を外しました');
+}
 function closeSessionModal() {
   hideModal('session-modal');
   pendingMfgAfterSession = false; // 始業せずに閉じた場合は、製造開始も行わない
@@ -200,7 +430,14 @@ function closeSessionModal() {
 function sessionError(msg) { document.getElementById('session-error').innerText = msg; }
 
 function confirmSessionModal() {
-  const t = findShiftType(sessionModalShift);
+  if (sessionModalMode === 'late') { confirmLateShift(); return; }
+  let t;
+  if (sessionModalShift === CUSTOM_SHIFT_KEY) {
+    t = buildCustomShift();
+    if (!t) { sessionError('「その他」の始業・終業の時刻を入力してください（例 09:00）'); return; }
+  } else {
+    t = findShiftType(sessionModalShift);
+  }
   if (!t) { sessionError('勤務区分を選んでください'); return; }
   const v = document.getElementById('session-time-input').value;
   const d = v ? new Date(v) : null;
@@ -222,8 +459,12 @@ function confirmSessionModal() {
 
 function applyShiftSnapshot(sess, t) {
   sess.shiftType = t.name;
+  sess.shiftCustom = !findShiftType(t.name); // マスタに無い＝手入力の勤務区分
   sess.plannedStart = t.start; sess.plannedEnd = t.end;
   sess.breakStart = t.breakStart || ''; sess.breakEnd = t.breakEnd || '';
+  // v0.9：勤務区分ごとの休憩（複数）も控えておく。あとでマスタが変わっても当日の計算は変わらない
+  sess.breaks = shiftBreakList(t).map(b => ({ start: b.start, end: b.end }));
+  sess.overtimeBreaks = shiftOvertimeBreakList(t).map(b => ({ start: b.start, end: b.end }));
 }
 
 function beginSession(startDate, shiftType) {
@@ -244,6 +485,7 @@ function beginSession(startDate, shiftType) {
 
 // 始業を取り消す（誤って押した場合）。2回タップで確定
 function cancelSessionRecord() {
+  if (sessionModalMode === 'late') { clearLateShift(); return; }
   if (!workSession) return;
   if (state.isShiftActive) { sessionError('製造中は取り消せません。製造終了後に操作してください'); return; }
   const btn = document.getElementById('session-cancel-record-btn');

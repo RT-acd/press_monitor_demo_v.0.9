@@ -39,12 +39,12 @@ tailwind.config = {
 <div class="w-full h-full bg-panel border border-line rounded-[22px] shadow-2xl p-3 flex flex-col gap-2.5 relative overflow-hidden">
 
   <!-- ===== ヘッダー ===== -->
-  <header class="flex justify-between items-center border-b border-line pb-2 shrink-0">
-    <div class="flex items-center gap-2.5">
+  <header class="flex justify-between items-center gap-2 border-b border-line pb-2 shrink-0">
+    <div class="flex items-center gap-2 min-w-0">
       <div class="bg-emerald-500/15 p-2 rounded-xl text-emerald-400"><i class="fa-solid fa-gauge-high text-lg"></i></div>
-      <div>
-        <h1 class="text-[15px] sm:text-base font-black text-white tracking-wide leading-none">PRESS MONITOR</h1>
-        <p class="text-[9px] text-slate-500 font-bold tracking-widest mt-0.5">性能稼働率管理システム</p>
+      <div class="shrink-0">
+        <h1 class="hidden xl:block text-[15px] sm:text-base font-black text-white tracking-wide leading-none whitespace-nowrap">PRESS MONITOR</h1>
+        <p class="hidden xl:block text-[9px] text-slate-500 font-bold tracking-widest mt-0.5 whitespace-nowrap">性能稼働率管理システム</p>
       </div>
       <div class="bg-black/30 border border-line rounded-xl px-2 py-1 flex items-center gap-1.5 ml-1" title="設備の切り替え（製造中は変更できません）">
         <i class="fa-solid fa-gears text-emerald-400 text-[11px]"></i>
@@ -56,6 +56,12 @@ tailwind.config = {
         </button>
         <button id="session-btn" onclick="onSessionButton()"></button>
       </div>
+      <button id="late-shift-chip" onclick="openLateShiftModal()" class="hidden bg-black/30 border border-line rounded-xl px-2 py-1 items-center gap-1 text-[11px] font-black text-slate-500 whitespace-nowrap active:scale-95 shrink-0" title="同じラインで遅番も作業する場合に設定します">
+        <i class="fa-solid fa-user-plus text-[10px]"></i><span id="late-shift-text">2直</span>
+      </button>
+      <button id="next-break-chip" onclick="openSessionEditModal()" class="hidden bg-black/30 border border-line rounded-xl px-2 py-1 items-center gap-1 text-[11px] font-black text-slate-300 whitespace-nowrap active:scale-95 shrink-0" title="勤務区分を変更すると休憩時間も変わります">
+        <i class="fa-solid fa-mug-hot text-[10px] text-sky-300"></i><span id="next-break-text"></span>
+      </button>
     </div>
 
     <div class="flex items-center gap-2.5 bg-black/30 px-3.5 py-1.5 rounded-2xl border border-line">
@@ -63,13 +69,13 @@ tailwind.config = {
       <div id="live-time" class="text-slate-400 text-xs sm:text-sm font-mono font-bold">--:--:--</div>
     </div>
 
-    <div class="flex items-center gap-1.5">
+    <div class="flex items-center gap-1.5 shrink-0">
       <div class="bg-black/40 p-1 rounded-xl border border-line flex gap-1">
         <button id="tab-dashboard" onclick="switchView('dashboard')" class="px-3 py-1.5 text-[11px] font-bold rounded-lg transition-all text-white bg-panel2">
-          <i class="fa-solid fa-gauge-high mr-1"></i>モニター
+          <i class="fa-solid fa-gauge-high mr-1"></i><span class="whitespace-nowrap">モニター</span>
         </button>
         <button id="tab-history" onclick="switchView('history')" class="px-3 py-1.5 text-[11px] font-bold rounded-lg transition-all text-slate-400">
-          <i class="fa-solid fa-list-check mr-1"></i>日報・履歴
+          <i class="fa-solid fa-list-check mr-1"></i><span class="whitespace-nowrap">日報・履歴</span>
         </button>
       </div>
       <button id="sync-badge" onclick="switchView('history')" class="hidden items-center gap-1 bg-amber-500/15 text-amber-400 border border-amber-500/40 px-2.5 py-1.5 rounded-full text-[10px] font-bold">
@@ -79,7 +85,7 @@ tailwind.config = {
         <i class="fa-solid fa-gear"></i>
       </button>
       <button onclick="openResetModal()" class="bg-panel2 text-slate-300 border border-line hover:bg-slate-700 px-3 py-1.5 rounded-full text-[11px] font-bold flex items-center gap-1.5 active:scale-95 transition-all">
-        <i class="fa-solid fa-rotate-left"></i><span class="hidden sm:inline">クリア</span>
+        <i class="fa-solid fa-rotate-left"></i><span class="hidden xl:inline">クリア</span>
       </button>
     </div>
   </header>
@@ -364,9 +370,27 @@ tailwind.config = {
 <div class="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex justify-center items-center opacity-0 pointer-events-none modal-mask" id="session-modal">
   <div class="bg-panel border-2 border-line w-[94%] max-w-[520px] p-4 rounded-2xl shadow-2xl text-left scale-95 modal-card max-h-[94vh] overflow-y-auto">
     <h3 class="text-base font-black text-emerald-400 flex items-center gap-2 mb-2"><i class="fa-solid fa-sun"></i><span id="session-modal-title">始業を記録</span></h3>
-    <p class="text-[11px] text-slate-400 mb-1.5 font-bold">勤務区分（現在時刻から自動で選択しています。違う場合は選び直してください）</p>
-    <div id="session-shift-list" class="grid grid-cols-2 sm:grid-cols-3 gap-2 mb-3"></div>
-    <label class="text-[11px] text-slate-400 font-bold block mb-1">始業時刻</label>
+    <p class="text-[11px] text-slate-400 mb-1.5 font-bold" id="session-shift-help">勤務区分（現在時刻から自動で選択しています。違う場合は選び直してください）</p>
+    <div id="session-shift-list" class="flex flex-col gap-1 mb-2 max-h-[40vh] overflow-y-auto pr-0.5"></div>
+
+    <!-- 「その他」を選んだときだけ表示：勤務時間と休憩を手入力する -->
+    <div id="session-custom-box" class="hidden bg-black/40 border border-line rounded-xl p-2.5 mb-2">
+      <div class="grid grid-cols-2 gap-2 mb-2">
+        <div>
+          <label class="text-[10px] text-slate-400 font-bold block mb-1">始業（定時）</label>
+          <input type="text" id="session-custom-start" placeholder="09:00" class="field w-full p-2 text-sm font-mono">
+        </div>
+        <div>
+          <label class="text-[10px] text-slate-400 font-bold block mb-1">終業（定時）</label>
+          <input type="text" id="session-custom-end" placeholder="18:00" class="field w-full p-2 text-sm font-mono">
+        </div>
+      </div>
+      <label class="text-[10px] text-slate-400 font-bold block mb-1">休憩（複数可。カンマ区切り）</label>
+      <input type="text" id="session-custom-breaks" placeholder="10:00-10:10,12:00-12:40" class="field w-full p-2 text-sm font-mono">
+      <p class="text-[10px] text-slate-500 mt-1">24時以降は 25:00 のように続けて書けます（翌1:00の意味）</p>
+    </div>
+
+    <label class="text-[11px] text-slate-400 font-bold block mb-1" id="session-time-label">始業時刻</label>
     <input type="datetime-local" id="session-time-input" class="field w-full p-2.5 text-base font-mono">
     <p id="session-error" class="text-[11px] text-rose-400 font-bold mt-1.5 min-h-[14px]"></p>
     <div class="grid grid-cols-2 gap-2 mt-2">

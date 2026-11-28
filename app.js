@@ -558,6 +558,7 @@ function onTimerTick() {
   if (!lastTickTime) lastTickTime = now;
   const deltaSec = (now - lastTickTime) / 1000;
   lastTickTime = now;
+  updateNextBreakLabel(); // 製造前でも「次の休憩」は出す
   if (!state.isShiftActive) return;
 
   if (state.status === 'RUNNING') {
@@ -621,6 +622,7 @@ const STATUS_OV_CLASSES = ['st-RUNNING', 'st-MOLD', 'st-BREAK', 'st-STOP', 'st-R
 const STATUS_PEEK_MS = 20000; // タップしてから自動で戻るまでの時間
 let statusPeekTimer = null;
 let statusPeeking = false;
+let currentRestWindowText = ''; // いま入っている休憩の時間帯（例 12:00〜12:40）
 
 function updateStatusOverlay() {
   const ov = document.getElementById('status-overlay');
@@ -665,7 +667,8 @@ function updateStatusOverlay() {
       reason = state.openPlanStopEvent.category || '理由 未入力';
       if (state.openPlanStopEvent.detail) reason += '（' + state.openPlanStopEvent.detail + '）';
     } else if (st === 'REST') {
-      reason = '規定休憩（操業時間の外。どの時間にも計上しません）';
+      reason = (currentRestWindowText ? currentRestWindowText + '　' : '')
+        + '休憩（操業時間の外。どの時間にも計上しません）';
     }
     reasonEl.innerText = reason;
     reasonEl.classList.toggle('hidden', !reason);
@@ -712,21 +715,51 @@ function updateRateBoxInfo() {
  * 作業員は休憩ボタンを押さない運用のため、時刻だけで判定する。
  * 休憩明けは、休憩に入る直前の状態へ自動で戻す（異常停止中に休憩へ入った場合は異常停止へ戻る）。
  */
+/**
+ * ヘッダーに「次の休憩 12:00-12:40」を出す（v0.9）。
+ * 勤務区分を選ぶと休憩の時間帯が決まるので、作業員がいつ休憩になるかを画面で確認できる。
+ */
+function updateNextBreakLabel() {
+  const chip = document.getElementById('next-break-chip');
+  const text = document.getElementById('next-break-text');
+  if (!chip || !text) return;
+
+  if (typeof workSession === 'undefined' || !workSession || typeof plannedDates !== 'function') {
+    chip.classList.add('hidden'); chip.classList.remove('flex');
+    return;
+  }
+  const windows = lineBreakWindows(workSession, new Date());
+  if (!windows.length) {
+    chip.classList.add('hidden'); chip.classList.remove('flex');
+    return;
+  }
+  const now = new Date();
+  const current = windows.find(w => now >= w.bs && now < w.be);
+  const next = windows.filter(w => w.bs > now).sort((a, b) => a.bs - b.bs)[0];
+
+  if (current) text.innerText = '休憩 〜' + fmtHm(current.be);
+  else if (next) text.innerText = '次 ' + fmtHm(next.bs);
+  else text.innerText = '休憩 終了';
+  chip.classList.remove('hidden'); chip.classList.add('flex');
+}
+
 function maybeAutoRest() {
   if (!state.isShiftActive) return;
   if (typeof workSession === 'undefined' || !workSession) return;
   if (typeof plannedDates !== 'function') return;
 
-  const pd = plannedDates(workSession);
-  if (!pd || !pd.bs || !pd.be) return;
-
+  // ラインとしての休憩（勤務中の直が全員休憩している時間帯）だけを休憩にする。
+  // 早番が休憩でも遅番が動いていれば、ラインは稼働中なので切り替えない。
   const now = new Date();
-  const inBreak = now >= pd.bs && now < pd.be;
+  const windows = lineBreakWindows(workSession, now);
+  const hit = windows.find(w => now >= w.bs && now < w.be);
+  const inBreak = !!hit;
 
   if (inBreak && state.status !== 'REST') {
     state.statusBeforeRest = state.status;
+    currentRestWindowText = fmtHm(hit.bs) + '〜' + fmtHm(hit.be);
     setStatus('REST', true);
-    showToast('規定休憩の時間になったため、自動で「休憩中」に切り替えました');
+    showToast('休憩の時間（' + currentRestWindowText + '）になったため、自動で「休憩中」に切り替えました');
   } else if (!inBreak && state.status === 'REST') {
     const back = state.statusBeforeRest || 'MOLD';
     state.statusBeforeRest = null;

@@ -387,11 +387,20 @@ function handleGetMasters() {
    ========================================================= */
 const FORGOT_CONFIRM_LABEL = '押し忘れ確認までの時間(時間)';
 const DEFAULT_FORGOT_CONFIRM_HOURS = 4;
-const SHIFT_TYPE_HEADER_ROW = ['区分名', '定時始業', '定時終業', '休憩開始', '休憩終了'];
+// 休憩は勤務区分ごとに複数あるため、F列に「10:00-10:10,12:00-12:40,...」の形でまとめて持つ。
+// D/E列（休憩開始・休憩終了）は従来互換用で、F列が空のときだけ使われる。
+const SHIFT_TYPE_HEADER_ROW = ['区分名', '定時始業', '定時終業', '休憩開始', '休憩終了', '休憩時間(複数可)', '残業時の休憩'];
+// 現場から提供された休憩時間一覧（基本＋変則8パターン。いずれも規定休憩は計60分）
 const SHIFT_TYPE_SEEDS = [
-  ['日勤(基本)', '08:00', '17:00', '12:00', '12:40'],
-  ['変則A', '06:00', '15:00', '', ''],
-  ['変則B', '13:00', '22:00', '', ''],
+  ['基本',   '08:00', '17:00', '12:00', '12:40', '10:00-10:10,12:00-12:40,14:50-15:00', '17:00-17:10,19:00-19:10'],
+  ['変則①', '05:00', '14:00', '10:30', '11:20', '07:50-08:00,10:30-11:20',              '14:00-14:10,16:00-16:10'],
+  ['変則②', '06:00', '15:00', '12:00', '12:40', '07:50-08:00,10:00-10:10,12:00-12:40',  '14:50-15:00,17:00-17:10'],
+  ['変則③', '07:00', '16:00', '12:00', '12:40', '10:00-10:10,12:00-12:40,14:50-15:00',  '17:00-17:10,19:00-19:10'],
+  ['変則④', '10:00', '19:00', '12:00', '12:40', '12:00-12:40,14:50-15:00,17:00-17:10',  '19:00-19:10,21:00-21:10'],
+  ['変則⑤', '13:00', '22:00', '19:00', '19:40', '14:50-15:00,17:00-17:10,19:00-19:40',  '22:00-22:10,24:00-24:10'],
+  ['変則⑥', '15:00', '24:00', '19:00', '19:40', '17:00-17:10,19:00-19:40,22:00-22:10',  '24:00-24:10,26:00-26:10'],
+  ['変則⑦', '17:00', '26:00', '23:00', '23:40', '19:00-19:10,21:00-21:10,23:00-23:40',  '26:00-26:10,28:00-28:10'],
+  ['変則⑧', '18:00', '27:00', '24:00', '24:40', '20:00-20:10,22:00-22:10,24:00-24:40',  '27:00-27:10,29:00-29:10'],
 ];
 
 const WORK_SESSION_HEADER_ROW = [
@@ -399,6 +408,23 @@ const WORK_SESSION_HEADER_ROW = [
   '就業時間(秒)', '所定時間(秒)', '残業時間(秒)', '早出時間(秒)', '規定休憩(分)', '記録種別',
   '定時始業', '定時終業', '休憩開始', '休憩終了', '備考', '受信日時',
 ];
+
+/**
+ * 「10:00-10:10,12:00-12:40」の形の文字列を [{start,end}, ...] に変換する。
+ * 24:00以降（翌日）の表記もそのまま残し、アプリ側で翌日として扱う。
+ */
+function parseBreakList_(v) {
+  const text = String(v == null ? '' : v).trim();
+  if (!text) return [];
+  return text.split(/[,、\n]/).map(part => {
+    const m = String(part).replace(/[：]/g, ':').replace(/[〜～]/g, '-').match(/(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})/);
+    if (!m) return null;
+    return {
+      start: ('0' + m[1]).slice(-2) + ':' + m[2],
+      end: ('0' + m[3]).slice(-2) + ':' + m[4],
+    };
+  }).filter(x => x);
+}
 
 function normalizeHm_(v) {
   const m = String(v == null ? '' : v).trim().replace(/：/g, ':').match(/^(\d{1,2}):(\d{2})/);
@@ -431,6 +457,9 @@ function readEquipmentMasterSheet() {
   return result;
 }
 
+const FORGOT_LABEL_COL = 9;  // I列（v0.9で G列 → I列 へ移動。休憩の列を増やしたため）
+const FORGOT_VALUE_COL = 10; // J列
+
 function getOrCreateShiftTypeSheet_() {
   const ss = getMasterSpreadsheet_();
   let sheet = ss.getSheetByName(SHIFT_TYPE_MASTER_SHEET);
@@ -438,15 +467,54 @@ function getOrCreateShiftTypeSheet_() {
     sheet = ss.insertSheet(SHIFT_TYPE_MASTER_SHEET);
     sheet.getRange(1, 1, 1, SHIFT_TYPE_HEADER_ROW.length).setValues([SHIFT_TYPE_HEADER_ROW]);
     // 時刻が日時として自動変換されないよう、文字列(@)として書き込む
-    sheet.getRange(2, 2, 20, 4).setNumberFormat('@');
-    sheet.getRange(2, 1, SHIFT_TYPE_SEEDS.length, 5).setValues(SHIFT_TYPE_SEEDS);
-    sheet.getRange(1, 7, 1, 2).setValues([[FORGOT_CONFIRM_LABEL, DEFAULT_FORGOT_CONFIRM_HOURS]]);
+    sheet.getRange(2, 2, 30, 6).setNumberFormat('@');
+    sheet.getRange(2, 1, SHIFT_TYPE_SEEDS.length, SHIFT_TYPE_HEADER_ROW.length).setValues(SHIFT_TYPE_SEEDS);
+    sheet.getRange(1, FORGOT_LABEL_COL, 1, 2).setValues([[FORGOT_CONFIRM_LABEL, DEFAULT_FORGOT_CONFIRM_HOURS]]);
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, SHIFT_TYPE_HEADER_ROW.length).setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
-    sheet.getRange(1, 7).setFontWeight('bold');
+    sheet.getRange(1, FORGOT_LABEL_COL).setFontWeight('bold');
+    sheet.setColumnWidth(6, 260);
     sheet.setColumnWidth(7, 200);
+    sheet.setColumnWidth(FORGOT_LABEL_COL, 200);
+  } else {
+    migrateShiftTypeSheet_(sheet);
   }
   return sheet;
+}
+
+/**
+ * v0.9：勤務区分マスタに「休憩時間(複数可)」「残業時の休憩」の2列を追加する。
+ * もともとG列にあった「押し忘れ確認までの時間」はI列へ移動する（列がぶつかるため）。
+ * あわせて、現場から提供された休憩時間一覧を1度だけ初期値として書き込む。
+ */
+function migrateShiftTypeSheet_(sheet) {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('v09_shift_master_migrated') === 'done') return;
+
+  // 1) 押し忘れ確認の設定を退避してからI列へ移す
+  const hours = readForgotConfirmHours_();
+  for (let col = 6; col <= 8; col++) {
+    if (String(sheet.getRange(1, col).getDisplayValue()).trim() === FORGOT_CONFIRM_LABEL) {
+      sheet.getRange(1, col, 1, 2).clearContent();
+    }
+  }
+  sheet.getRange(1, FORGOT_LABEL_COL, 1, 2).setValues([[FORGOT_CONFIRM_LABEL, hours]]);
+  sheet.getRange(1, FORGOT_LABEL_COL).setFontWeight('bold');
+  sheet.setColumnWidth(FORGOT_LABEL_COL, 200);
+
+  // 2) 見出しを新しい形に揃える
+  sheet.getRange(1, 1, 1, SHIFT_TYPE_HEADER_ROW.length).setValues([SHIFT_TYPE_HEADER_ROW])
+    .setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
+
+  // 3) 勤務区分の行を、提供された休憩時間一覧で置き換える
+  const lastRow = sheet.getLastRow();
+  if (lastRow >= 2) sheet.getRange(2, 1, lastRow - 1, SHIFT_TYPE_HEADER_ROW.length).clearContent();
+  sheet.getRange(2, 2, Math.max(30, SHIFT_TYPE_SEEDS.length), 6).setNumberFormat('@');
+  sheet.getRange(2, 1, SHIFT_TYPE_SEEDS.length, SHIFT_TYPE_HEADER_ROW.length).setValues(SHIFT_TYPE_SEEDS);
+  sheet.setColumnWidth(6, 260);
+  sheet.setColumnWidth(7, 200);
+
+  props.setProperty('v09_shift_master_migrated', 'done');
 }
 
 function readShiftTypeMasterSheet() {
@@ -458,21 +526,38 @@ function readShiftTypeMasterSheet() {
     const start = normalizeHm_(data[i][1]);
     const end = normalizeHm_(data[i][2]);
     if (!name || !start || !end) continue;
+    const breaks = parseBreakList_(data[i][5]);
+    const bs = normalizeHm_(data[i][3]), be = normalizeHm_(data[i][4]);
     result.push({
       name: name,
       start: start,
       end: end,
-      breakStart: normalizeHm_(data[i][3]),
-      breakEnd: normalizeHm_(data[i][4]),
+      breakStart: bs,
+      breakEnd: be,
+      // F列が空の場合は、従来のD/E列（1本だけの休憩）を使う
+      breaks: breaks.length ? breaks : (bs && be ? [{ start: bs, end: be }] : []),
+      overtimeBreaks: parseBreakList_(data[i][6]),
     });
   }
   return result;
 }
 
+/**
+ * 「押し忘れ確認までの時間」を読む。v0.8まではG1/H1、v0.9以降はI1/J1にあるため、
+ * 1行目からラベルを探して、その右隣のセルを値として読む。
+ */
 function readForgotConfirmHours_() {
-  const sheet = getOrCreateShiftTypeSheet_();
-  const v = Number(String(sheet.getRange(1, 8).getDisplayValue()).trim());
-  return (isFinite(v) && v > 0) ? v : DEFAULT_FORGOT_CONFIRM_HOURS;
+  const sheet = getMasterSpreadsheet_().getSheetByName(SHIFT_TYPE_MASTER_SHEET);
+  if (!sheet) return DEFAULT_FORGOT_CONFIRM_HOURS;
+  const lastCol = Math.max(sheet.getLastColumn(), FORGOT_VALUE_COL);
+  const row = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0];
+  for (let i = 0; i < row.length - 1; i++) {
+    if (String(row[i]).trim() === FORGOT_CONFIRM_LABEL) {
+      const v = Number(String(row[i + 1]).trim());
+      if (isFinite(v) && v > 0) return v;
+    }
+  }
+  return DEFAULT_FORGOT_CONFIRM_HOURS;
 }
 
 function getOrCreateWorkSessionSheet_() {
