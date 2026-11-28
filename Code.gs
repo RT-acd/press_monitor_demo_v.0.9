@@ -18,7 +18,8 @@ const ABNORMAL_STOP_SHEET_NAME = '異常停止イベントデータ';
 const PLAN_STOP_SHEET_NAME = '計画停止イベントデータ';
 const PART_MASTER_SHEET = '品番マスタ';
 const OPERATOR_MASTER_SHEET = '作業員マスタ';
-const STOP_REASON_MASTER_SHEET = '停止理由マスタ';
+const STOP_REASON_MASTER_SHEET = '異常停止理由マスタ';
+const STOP_REASON_MASTER_SHEET_OLD = '停止理由マスタ'; // v0.8までの名前（見つけたら改名する）
 const PLAN_STOP_REASON_MASTER_SHEET = '計画停止理由マスタ';
 const SHIFT_TYPE_MASTER_SHEET = '勤務区分マスタ';
 const EQUIPMENT_MASTER_SHEET = '設備マスタ';
@@ -28,7 +29,7 @@ const WORK_SESSION_SHEET_NAME = '就業時間データ';
  * スプレッドシート3分割構成（マスタデータ／日報の全体データ／ライン長向けデータ）
  *
  * ・日報の全体データ：このスクリプトが紐づく既存のスプレッドシート（従来通り）
- * ・マスタデータ　　：品番・作業員・停止理由マスタを置く新しいスプレッドシート（別ファイル）
+ * ・マスタデータ　　：品番・作業員・異常停止理由マスタを置く新しいスプレッドシート（別ファイル）
  * ・ライン長向けデータ：ラインごとにタブを分けた全期間データを置く新しいスプレッドシート（別ファイル）
  *
  * 下の2つのIDが未設定（空文字）の間は、従来通り全て同じスプレッドシート（このスクリプトの
@@ -36,8 +37,8 @@ const WORK_SESSION_SHEET_NAME = '就業時間データ';
  * そのスプレッドシートのURLに含まれるID部分をここに貼り付けてください。
  * （例: https://docs.google.com/spreadsheets/d/【ここがID】/edit ）
  */
-const MASTER_SPREADSHEET_ID = '';
-const LINE_LEADER_SPREADSHEET_ID = '';
+const MASTER_SPREADSHEET_ID = '18Mcf6cw3HTj0_T_6Osr05oERawNtna4n9rThmMZSvFQ';
+const LINE_LEADER_SPREADSHEET_ID = '1TSrM2j5U_-0S9qmTxQsQr11ENs22c-AGTDYlQUNpUQo';
 
 function getReportSpreadsheet_() {
   // 日報の全体データは、このスクリプトが紐づく既存ファイルをそのまま使い続ける
@@ -52,15 +53,15 @@ function getLineLeaderSpreadsheet_() {
   return SpreadsheetApp.openById(LINE_LEADER_SPREADSHEET_ID);
 }
 
-// 「停止理由」「停止理由カテゴリ」列は過去データ保持のため残すが、
+// 「停止理由(旧・未使用)」列は過去データ保持のため残すが、
 // 異常停止ボタンをイベント化して以降は新規に値を書き込まない（'なし'固定）。
 // 詳細な理由は 異常停止イベントデータ シート側で管理する。
 // 分析用に「異常停止件数」列だけを末尾に追加する。
 const HEADER_ROW = [
   '受信日時', 'レコードID', '日付', '設備名', '作業員', '作業人数', '部品番号(品番)',
   '製造開始時間', '製造終了時間', '設定SPM', '生産数(pcs)', '材料交換(回)', 'スクラップ交換(回)',
-  '停止理由', '稼働時間(秒)', '段取り・調整時間(秒)', '計画停止時間(秒)', '異常停止時間(秒)', '性能稼働率(%)',
-  '停止理由カテゴリ', '異常停止件数', '不良数(pcs)',
+  '停止理由(旧・未使用)', '稼働時間(秒)', '段取り・調整時間(秒)', '計画停止時間(秒)', '異常停止時間(秒)', '性能稼働率(%)',
+  '異常停止理由', '異常停止件数', '不良数(pcs)',
   '就業ID', '勤務日', '良品数', '計数単位', '早番作業員', '遅番作業員',
 ];
 
@@ -195,7 +196,7 @@ function writeSegmentRows(record) {
  * 同じレコードIDの既存行があれば一旦削除してから書き直す（日報の編集・再送信に対応）。
  */
 const ABNORMAL_STOP_HEADER_ROW = [
-  '受信日時', '元レコードID', '日付', '設備名', '部品番号', '開始', '終了', '停止理由カテゴリ', '補足', '不良数(pcs)',
+  '受信日時', '元レコードID', '日付', '設備名', '部品番号', '開始', '終了', '異常停止理由', '補足', '不良数(pcs)',
 ];
 
 function writeAbnormalStopEventRows(record) {
@@ -209,6 +210,7 @@ function writeAbnormalStopEventRows(record) {
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, ABNORMAL_STOP_HEADER_ROW.length).setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
   } else {
+    migrateHeaderNames_(sheet);
     // 既存シートに新しい列（不良数）が無ければ、末尾に自動で追記する
     const currentLen = sheet.getLastColumn();
     if (currentLen < ABNORMAL_STOP_HEADER_ROW.length) {
@@ -313,6 +315,8 @@ function recordToRow(rec) {
  * 見出し行(1行目)だけを書き換えるので、データ本体には影響しない。
  */
 const HEADER_RENAME_MAP = {
+  '停止理由カテゴリ': '異常停止理由',
+  '停止理由': '停止理由(旧・未使用)',
   '金型交換時間(秒)': '段取り・調整時間(秒)',
   '金型交換時間（秒）': '段取り・調整時間(秒)',
   '金型交換時間': '段取り・調整時間',
@@ -346,7 +350,7 @@ function getOrCreateSheet() {
     sheet.getRange(1, 1, 1, HEADER_ROW.length).setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
   } else {
     migrateHeaderNames_(sheet);
-    // 既存シートに新しい列（停止理由カテゴリ等）が無ければ、末尾に自動で追記する
+    // 既存シートに新しい列（異常停止理由等）が無ければ、末尾に自動で追記する
     const currentLen = sheet.getLastColumn();
     if (currentLen < HEADER_ROW.length) {
       const missing = HEADER_ROW.slice(currentLen);
@@ -703,16 +707,21 @@ const STOP_REASON_SEEDS = [
   'なし', '段取り替え', '材料待ち', '品質確認・不良対応', '設備トラブル',
   'スクラップ交換', '材料替え', '人員不足・応援待ち', '朝礼・清掃・保全', 'その他',
 ];
-// v0.9で追加した理由。既に停止理由マスタを運用している場合も、
+// v0.9で追加した理由。既に異常停止理由マスタを運用している場合も、
 // 1度だけ自動で追記する（管理者が後から削除した場合は復活させない）。
 const STOP_REASON_V09_ADDED = ['スクラップ交換', '材料替え'];
 
 function readStopReasonMasterSheet() {
   const ss = getMasterSpreadsheet_();
   let sheet = ss.getSheetByName(STOP_REASON_MASTER_SHEET);
+  // v0.9：「停止理由マスタ」→「異常停止理由マスタ」へ改名（中身はそのまま引き継ぐ）
+  if (!sheet) {
+    const old = ss.getSheetByName(STOP_REASON_MASTER_SHEET_OLD);
+    if (old) { old.setName(STOP_REASON_MASTER_SHEET); sheet = old; }
+  }
   if (!sheet) {
     sheet = ss.insertSheet(STOP_REASON_MASTER_SHEET);
-    sheet.appendRow(['停止理由カテゴリ']);
+    sheet.appendRow(['異常停止理由']);
     STOP_REASON_SEEDS.forEach(r => sheet.appendRow([r]));
     sheet.setFrozenRows(1);
     sheet.getRange(1, 1, 1, 1).setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
@@ -828,14 +837,14 @@ function handleUploadStopReasonMaster(reasons) {
   }
   const cleaned = [...new Set(reasons.map(r => String(r || '').trim()).filter(r => r))];
   if (cleaned.length === 0) {
-    return jsonResponse({ status: 'error', message: '有効な停止理由が1件もありませんでした' });
+    return jsonResponse({ status: 'error', message: '有効な異常停止理由が1件もありませんでした' });
   }
 
   const ss = getMasterSpreadsheet_();
   let sheet = ss.getSheetByName(STOP_REASON_MASTER_SHEET);
   if (sheet) { ss.deleteSheet(sheet); }
   sheet = ss.insertSheet(STOP_REASON_MASTER_SHEET);
-  sheet.appendRow(['停止理由カテゴリ']);
+  sheet.appendRow(['異常停止理由']);
   sheet.setFrozenRows(1);
   sheet.getRange(1, 1, 1, 1).setFontWeight('bold').setBackground('#1a2233').setFontColor('#ffffff');
   const values = cleaned.map(r => [r]);
@@ -935,7 +944,7 @@ function buildExcelBlob(records, equipment) {
 
   // 異常停止イベントシート（「異常停止」ボタンを押すたびに1件記録される）
   const abnormalSheet = tempSs.insertSheet('異常停止イベントデータ');
-  const abnormalHeader = ['日付', '設備名', '部品番号', '開始', '終了', '停止理由カテゴリ', '補足', '不良数(pcs)'];
+  const abnormalHeader = ['日付', '設備名', '部品番号', '開始', '終了', '異常停止理由', '補足', '不良数(pcs)'];
   const abnormalRows = [abnormalHeader];
   records.forEach(rec => {
     (rec.abnormalStopEvents || []).forEach(ev => {
@@ -1579,7 +1588,7 @@ function aggregateStopReasons_(rows) {
 }
 
 /**
- * 停止理由カテゴリ別の集計（異常停止イベントデータより／件数＝ボタン押下回数）。
+ * 異常停止理由別の集計（異常停止イベントデータより／件数＝ボタン押下回数）。
  * ダッシュボード③は、異常停止をイベント化して以降はこちらを使用する。
  */
 function aggregateStopReasonsFromEvents_(eventRows) {
@@ -1765,16 +1774,16 @@ function buildFieldDashboard_(ss, reportRows, segmentRows, abnormalStopRows, equ
       .build());
   }
 
-  // ③ 停止理由カテゴリ別（異常停止イベントデータより／異常停止時間の多い順）
+  // ③ 異常停止理由別（異常停止イベントデータより／異常停止時間の多い順）
   const startRow3 = t2.lastDataRow + 3;
   const byReason = aggregateStopReasonsFromEvents_(filteredAbnormal);
-  const t3 = writeTable_(sheet, startRow3, 1, ['停止理由カテゴリ', '発生回数', '異常停止合計(分)'], byReason, '③ 停止理由カテゴリ別（異常停止時間の多い順）');
+  const t3 = writeTable_(sheet, startRow3, 1, ['異常停止理由', '発生回数', '異常停止合計(分)'], byReason, '③ 異常停止理由別（異常停止時間の多い順）');
   if (byReason.length > 0) {
     sheet.insertChart(sheet.newChart().setChartType(Charts.ChartType.BAR)
       .addRange(sheet.getRange(t3.headerRow, 1, byReason.length + 1, 1))
       .addRange(sheet.getRange(t3.headerRow, 3, byReason.length + 1, 1))
       .setPosition(startRow3, 6, 0, 0)
-      .setOption('title', '停止理由カテゴリ別 異常停止時間(分)')
+      .setOption('title', '異常停止理由別 異常停止時間(分)')
       .setOption('legend', { position: 'none' })
       .build());
   }

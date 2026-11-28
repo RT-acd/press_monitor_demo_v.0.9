@@ -34,7 +34,7 @@ const DEFAULT_SETTINGS = {
   equipmentList: ['1軸100tプレス', '2軸200tプレス', '高速300tプレス', 'Aライン プレス機', 'Bライン プレス機'],
 };
 
-// 品番・作業員・停止理由マスタの初期値（クラウド未接続時のフォールバック用）
+// 品番・作業員・異常停止理由マスタの初期値（クラウド未接続時のフォールバック用）
 const DEFAULT_MASTERS = {
   partMasters: [
     { part: 'SP-200', spm: 15.0, process: '', machine: '', setSize: 1 },

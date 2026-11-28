@@ -284,17 +284,32 @@ function renderSessionUI() {
   if (typeof updateNextBreakLabel === 'function') updateNextBreakLabel();
 }
 
-/** ヘッダーの「遅番」チップ（同じラインで2直が動く場合に設定する） */
+/**
+ * 作業員の行にある「早番／遅番」ボタンの表示を更新する。
+ * ここから、その直の勤務区分（勤務時間と休憩）を設定できる。
+ */
 function renderLateShiftChip() {
-  const chip = document.getElementById('late-shift-chip');
-  const text = document.getElementById('late-shift-text');
-  if (!chip || !text) return;
-  if (!workSession) { chip.classList.add('hidden'); chip.classList.remove('flex'); return; }
-  const ls = workSession.lateShift;
-  text.innerText = ls ? ('2直 ' + ls.name) : '2直';
-  chip.classList.toggle('text-sky-300', !!ls);
-  chip.classList.toggle('text-slate-500', !ls);
-  chip.classList.remove('hidden'); chip.classList.add('flex');
+  const early = document.getElementById('early-shift-badge-text');
+  if (early) {
+    if (!workSession) early.innerText = '未設定';
+    else early.innerText = (workSession.shiftCustom ? 'その他' : workSession.shiftType) + ' ' + (workSession.plannedStart || '') + '〜' + (workSession.plannedEnd || '');
+  }
+  const late = document.getElementById('late-shift-badge-text');
+  if (late) {
+    const ls = workSession && workSession.lateShift;
+    late.innerText = ls ? ((ls.custom ? 'その他' : ls.name) + ' ' + ls.start + '〜' + ls.end) : '未設定';
+  }
+}
+
+/** 作業員の行の「早番／遅番」ボタンから勤務区分を設定する */
+function openShiftForSlot(slot) {
+  if (slot === 'late') {
+    if (!workSession) { showToast('先に早番の勤務区分（始業）を記録してください', true); return; }
+    openLateShiftModal();
+    return;
+  }
+  if (workSession) openSessionEditModal();
+  else openSessionModal('start');
 }
 
 function onSessionButton() {

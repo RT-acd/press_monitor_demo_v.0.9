@@ -492,7 +492,7 @@ function restoreLastOperators() {
   } catch (e) {}
 }
 
-/* ---------- 停止理由カテゴリ（マスタ由来） ---------- */
+/* ---------- 異常停止・計画停止の理由（マスタ由来） ---------- */
 function renderStopReasonOptions() {
   const list = (masters.stopReasons && masters.stopReasons.length) ? masters.stopReasons : ['その他'];
   const optionsHtml = list.map(r => `<option value="${escapeHtml(r)}">${escapeHtml(r)}</option>`).join('');
@@ -880,7 +880,7 @@ function openAbnormalStopModal() {
 
 function skipAbnormalStopReason() {
   hideModal('abnormal-stop-modal');
-  showToast('停止理由の入力をスキップしました（あとで内容を確認・補足できます）');
+  showToast('異常停止の理由の入力をスキップしました（あとで内容を確認・補足できます）');
 }
 
 function saveAbnormalStopReason() {
@@ -1687,7 +1687,7 @@ function generateExcelWorkbook(selectedLogs, currentEquip) {
   // 異常停止イベントシート（「異常停止」ボタンを押すたびに1件記録される）
   const abnormalSheetData = [
     ['異常停止イベント内訳（ボタン押下単位）'],
-    ['日付', '設備名', '部品番号', '開始', '終了', '停止理由カテゴリ', '補足', '不良数(pcs)'],
+    ['日付', '設備名', '部品番号', '開始', '終了', '異常停止理由', '補足', '不良数(pcs)'],
   ];
   selectedLogs.forEach(rec => {
     (rec.abnormalStopEvents && rec.abnormalStopEvents.length ? rec.abnormalStopEvents : []).forEach(ev => {

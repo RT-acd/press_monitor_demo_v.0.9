@@ -83,7 +83,7 @@ async function loadCurrentMasters() {
   try {
     const res = await gasRequest({ action: 'getMasters' });
     if (res && res.status === 'ok') {
-      el.innerHTML = `品番マスタ: <span class="text-emerald-400 font-bold">${res.partMasters.length}件</span>　／　作業員マスタ: <span class="text-emerald-400 font-bold">${res.operators.length}名</span>　／　停止理由マスタ: <span class="text-emerald-400 font-bold">${(res.stopReasons || []).length}件</span>`;
+      el.innerHTML = `品番マスタ: <span class="text-emerald-400 font-bold">${res.partMasters.length}件</span>　／　作業員マスタ: <span class="text-emerald-400 font-bold">${res.operators.length}名</span>　／　異常停止理由マスタ: <span class="text-emerald-400 font-bold">${(res.stopReasons || []).length}件</span>`;
     } else {
       el.innerHTML = '<span class="text-rose-400">取得に失敗しました</span>';
     }
@@ -307,7 +307,7 @@ async function uploadOperatorMaster() {
 }
 
 /* =========================================================
-   停止理由マスタ：マッピングUI
+   異常停止理由マスタ：マッピングUI
    ========================================================= */
 function renderReasonMappingUI() {
   const sheetName = document.getElementById('reason-sheet-select').value;
@@ -317,7 +317,7 @@ function renderReasonMappingUI() {
   const colOptions = headers.map((h, i) => `<option value="${i}">${escHtml(h || '(列' + (i + 1) + ')')}</option>`).join('');
   document.getElementById('reason-col-select').innerHTML = colOptions;
 
-  const reasonGuess = guessColumnIndex(headers, ['停止理由カテゴリ', '停止理由', 'カテゴリ', '理由']);
+  const reasonGuess = guessColumnIndex(headers, ['異常停止理由', '停止理由カテゴリ', '停止理由', 'カテゴリ', '理由']);
   document.getElementById('reason-col-select').value = reasonGuess >= 0 ? reasonGuess : 0;
 
   renderReasonPreview();
@@ -332,7 +332,7 @@ function renderReasonPreview() {
     <tr class="border-b border-line"><td class="p-1.5 font-mono text-emerald-300">${escHtml(r[reasonCol])}</td></tr>`).join('');
 
   document.getElementById('reason-preview-table').innerHTML = `
-    <thead><tr class="bg-panel text-slate-400"><th class="p-1.5 text-left">停止理由カテゴリ（プレビュー）</th></tr></thead>
+    <thead><tr class="bg-panel text-slate-400"><th class="p-1.5 text-left">異常停止理由（プレビュー）</th></tr></thead>
     <tbody>${body || '<tr><td class="p-2 text-slate-500">データ行が見つかりません</td></tr>'}</tbody>`;
 }
 
@@ -344,7 +344,7 @@ async function uploadStopReasonMaster() {
   const reasons = rows.slice(1).map(r => String(r[reasonCol] ?? '').trim()).filter(r => r);
 
   if (reasons.length === 0) {
-    showAlertResult('reason', '有効な停止理由がありません。列の選択をご確認ください。', true);
+    showAlertResult('reason', '有効な異常停止理由がありません。列の選択をご確認ください。', true);
     return;
   }
   if (!getGasUrl()) { showAlertResult('reason', 'Web App URLを入力してください', true); return; }

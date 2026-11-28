@@ -56,9 +56,6 @@ tailwind.config = {
         </button>
         <button id="session-btn" onclick="onSessionButton()"></button>
       </div>
-      <button id="late-shift-chip" onclick="openLateShiftModal()" class="hidden bg-black/30 border border-line rounded-xl px-2 py-1 items-center gap-1 text-[11px] font-black text-slate-500 whitespace-nowrap active:scale-95 shrink-0" title="同じラインで遅番も作業する場合に設定します">
-        <i class="fa-solid fa-user-plus text-[10px]"></i><span id="late-shift-text">2直</span>
-      </button>
       <button id="next-break-chip" onclick="openSessionEditModal()" class="hidden bg-black/30 border border-line rounded-xl px-2 py-1 items-center gap-1 text-[11px] font-black text-slate-300 whitespace-nowrap active:scale-95 shrink-0" title="勤務区分を変更すると休憩時間も変わります">
         <i class="fa-solid fa-mug-hot text-[10px] text-sky-300"></i><span id="next-break-text"></span>
       </button>
@@ -220,7 +217,11 @@ tailwind.config = {
       </div>
       <div class="flex-1 min-w-0 flex flex-col gap-1.5">
         <div class="flex items-center gap-2">
-          <span class="shrink-0 w-[52px] text-center text-[11px] font-black text-amber-300 bg-amber-500/15 border border-amber-500/40 rounded-md py-1">早番</span>
+          <button type="button" id="early-shift-badge" onclick="openShiftForSlot('early')" title="早番の勤務区分（勤務時間・休憩）を設定します"
+            class="shrink-0 w-[118px] text-left text-amber-300 bg-amber-500/15 border border-amber-500/40 rounded-md px-2 py-0.5 active:scale-95 transition-all">
+            <span class="block text-[11px] font-black leading-tight">早番 <i class="fa-solid fa-pen text-[8px] opacity-70"></i></span>
+            <span class="block text-[10px] font-mono text-amber-200/90 leading-tight truncate" id="early-shift-badge-text">未設定</span>
+          </button>
           <div class="flex-1 grid grid-cols-4 gap-2">
           <input type="text" id="op-slot-0" readonly inputmode="none" onclick="openOperatorPicker(0)" placeholder="早番1（タップ）" class="field p-1.5 text-sm cursor-pointer" autocomplete="off">
           <input type="text" id="op-slot-1" readonly inputmode="none" onclick="openOperatorPicker(1)" placeholder="早番2（タップ）" class="field p-1.5 text-sm cursor-pointer" autocomplete="off">
@@ -229,7 +230,11 @@ tailwind.config = {
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <span class="shrink-0 w-[52px] text-center text-[11px] font-black text-sky-300 bg-sky-500/15 border border-sky-500/40 rounded-md py-1">遅番</span>
+          <button type="button" id="late-shift-badge" onclick="openShiftForSlot('late')" title="遅番の勤務区分（勤務時間・休憩）を設定します"
+            class="shrink-0 w-[118px] text-left text-sky-300 bg-sky-500/15 border border-sky-500/40 rounded-md px-2 py-0.5 active:scale-95 transition-all">
+            <span class="block text-[11px] font-black leading-tight">遅番 <i class="fa-solid fa-pen text-[8px] opacity-70"></i></span>
+            <span class="block text-[10px] font-mono text-sky-200/90 leading-tight truncate" id="late-shift-badge-text">未設定</span>
+          </button>
           <div class="flex-1 grid grid-cols-4 gap-2">
           <input type="text" id="op-slot-4" readonly inputmode="none" onclick="openOperatorPicker(4)" placeholder="遅番1（タップ）" class="field p-1.5 text-sm cursor-pointer" autocomplete="off">
           <input type="text" id="op-slot-5" readonly inputmode="none" onclick="openOperatorPicker(5)" placeholder="遅番2（タップ）" class="field p-1.5 text-sm cursor-pointer" autocomplete="off">
@@ -495,7 +500,7 @@ tailwind.config = {
     </div>
     <div class="mb-4 text-left bg-black/40 border border-line p-2.5 rounded-xl text-xs">
       <p class="text-rose-300 font-bold mb-0.5"><i class="fa-solid fa-triangle-exclamation mr-1"></i>異常停止：<span id="modal-abnormal-count">0</span>件</p>
-      <p class="text-[10px] text-slate-500">停止理由は「異常停止」ボタンを押した時点で個別に入力済みです（履歴の内訳から確認できます）。</p>
+      <p class="text-[10px] text-slate-500">異常停止の理由は「異常停止」ボタンを押した時点で個別に入力済みです（履歴の内訳から確認できます）。</p>
     </div>
     <div class="grid grid-cols-2 gap-3">
       <button class="bg-panel2 hover:bg-slate-700 text-slate-300 py-2.5 rounded-xl font-bold text-xs" onclick="closeEndShiftModal()">戻る</button>
@@ -510,7 +515,7 @@ tailwind.config = {
     <h3 class="text-lg font-black text-rose-400 flex items-center gap-2 mb-1"><i class="fa-solid fa-triangle-exclamation"></i><span>異常停止：理由の入力</span></h3>
     <p class="text-[10px] text-slate-500 mb-3">停止時刻 <span id="abnormal-stop-time" class="font-mono text-slate-300">--:--:--</span>／タイマーはすでに「異常停止」として計測を開始しています。理由はあとから入力・修正することもできます。</p>
     <div class="mb-2">
-      <label class="text-rose-300 text-[10px] block mb-1">停止理由（カテゴリ）</label>
+      <label class="text-rose-300 text-[10px] block mb-1">異常停止の理由</label>
       <select id="abnormal-stop-category" class="field w-full py-1.5 px-2 text-sm mb-1.5"></select>
       <input type="text" id="abnormal-stop-detail" placeholder="補足（任意・例: ベアリング付近から異音）" class="field w-full py-1.5 px-2 text-sm">
     </div>
@@ -626,8 +631,8 @@ tailwind.config = {
     </div>
 
     <div class="mb-5">
-      <p class="text-xs font-black text-slate-300 mb-2 flex items-center gap-1.5"><i class="fa-solid fa-cubes text-emerald-400"></i>品番・作業員・停止理由マスタ</p>
-      <p class="text-[10px] text-slate-500 mb-2 leading-relaxed">品番・SPM・作業員名・停止理由カテゴリは、クラウド上のスプレッドシートの各マスタシートで一元管理します。Excelのような表形式で管理者が自由に追加・編集でき、この画面から再取得するとiPad側に反映されます。</p>
+      <p class="text-xs font-black text-slate-300 mb-2 flex items-center gap-1.5"><i class="fa-solid fa-cubes text-emerald-400"></i>品番・作業員・異常停止理由マスタ</p>
+      <p class="text-[10px] text-slate-500 mb-2 leading-relaxed">品番・SPM・作業員名・異常停止の理由は、クラウド上のスプレッドシートの各マスタシートで一元管理します。Excelのような表形式で管理者が自由に追加・編集でき、この画面から再取得するとiPad側に反映されます。</p>
       <div class="flex items-center gap-2 flex-wrap">
         <button onclick="fetchMastersFromCloud(true)" class="bg-panel2 hover:bg-slate-700 border border-line text-slate-200 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5"><i class="fa-solid fa-rotate"></i>マスタを再取得</button>
         <span id="settings-master-status" class="text-[10px] text-slate-500"></span>
