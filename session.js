@@ -265,10 +265,8 @@ function renderSessionUI() {
   if (workSession) {
     const st = new Date(workSession.start);
     const sameDay = fmtDateSlash(st) === fmtDateSlash(new Date());
-    // v0.9：どの勤務区分（シフト）で就業中かを常に見えるようにする
-    // 「その他 09:00〜18:00」のような長い名前は「その他」だけにしてヘッダーを詰まらせない
-    const shiftLabel = workSession.shiftCustom ? 'その他' : (workSession.shiftType || '勤務区分未設定');
-    labelText.innerText = shiftLabel + ' '
+    // v0.9：勤務区分は作業員欄の「早番／遅番」に表示するため、ヘッダーは始業時刻だけにする
+    labelText.innerText = '就業中 '
       + (sameDay ? '' : (st.getMonth() + 1) + '/' + st.getDate() + ' ') + fmtHm(st) + '〜';
     label.classList.remove('hidden'); label.classList.add('flex');
     label.title = '始業時刻・勤務区分を修正（' + workSession.shiftType + '）';
